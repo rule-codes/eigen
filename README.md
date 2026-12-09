@@ -1,6 +1,6 @@
 # eigen
 
-Use this package for the lowest eigenpairs of a large sparse symmetric pencil `A x = λ B x` with `B` positive definite: the squared angular frequencies and mode shapes of a structure from its stiffness and mass matrices. Start from `Eigen.Pencil<Scalar>`, built from two `Sparse.Symmetric` matrices of swift-sparse, and ask for `lowest(_:options:)`. `Eigen.Tridiagonal` holds a symmetric tridiagonal matrix and its eigenpairs. Counts are `Cardinal`s. `Eigen Test Support` holds a string, fixed or free, and a simply supported plate, each with a closed-form spectrum, and the residual and `B`-orthogonality laws as functions.
+Use this package for the lowest eigenpairs of a large sparse symmetric pencil `A x = λ B x` with `B` positive definite: the squared angular frequencies and mode shapes of a structure from its stiffness and mass matrices. Start from `Eigen.Pencil<Scalar>`, built from two `Sparse.Symmetric` matrices of sparse, and ask for `lowest(_:options:)`. `Eigen.Tridiagonal` holds a symmetric tridiagonal matrix and its eigenpairs. Counts are `Cardinal`s. `Eigen Test Support` holds a string, fixed or free, and a simply supported plate, each with a closed-form spectrum, and the residual and `B`-orthogonality laws as functions.
 
 ## Laws
 
