@@ -1,9 +1,6 @@
 extension Eigen {
-    /// An eigenvalue and an eigenvector that belongs to it.
     public struct Pair<Scalar> {
-        /// The eigenvalue.
         public let value: Scalar
-        /// The eigenvector.
         public let vector: [Scalar]
 
         @inlinable

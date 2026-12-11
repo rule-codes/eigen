@@ -1,8 +1,6 @@
 internal import Threefry
 
 extension Eigen {
-    /// Shift-invert Lanczos on `(A − σB)⁻¹ B`, self-adjoint in the `B` inner product, sliced over shifts and checked
-    /// by the inertia of `A − σB`.
     @usableFromInline
     internal struct Lanczos<Scalar: BinaryFloatingPoint> {
         @usableFromInline let a: Sparse.Symmetric<Scalar>
@@ -12,7 +10,6 @@ extension Eigen {
         @usableFromInline let elimination: Sparse.Elimination
         @usableFromInline let normA: Scalar
         @usableFromInline let normB: Scalar
-        /// Every eigenpair found so far, `B`-normalized, in the order found.
         @usableFromInline var values: [Scalar] = []
         @usableFromInline var vectors: [[Scalar]] = []
         @usableFromInline var stream: UInt64 = 0
@@ -37,7 +34,6 @@ extension Eigen {
 }
 
 extension Eigen.Lanczos {
-    /// The factorization of `A − σB`, nudging `σ` off an exact eigenvalue of a leading block when a pivot is zero.
     @inlinable
     func factor(_ shift: Scalar) throws(Eigen.Error) -> (shift: Scalar, factorization: Sparse.Symmetric<Scalar>.Factorization) {
         var sigma = shift
@@ -55,7 +51,6 @@ extension Eigen.Lanczos {
         throw .shift
     }
 
-    /// A shift with no eigenvalue below it, and its factorization.
     @inlinable
     func start() throws(Eigen.Error) -> (shift: Scalar, factorization: Sparse.Symmetric<Scalar>.Factorization) {
         let diagonalA = a.diagonal
@@ -73,7 +68,6 @@ extension Eigen.Lanczos {
         if let given = options.shift {
             shift = given
         } else if least > 0 {
-            // WHY: for a positive definite `A`, zero lies below the spectrum and as near its low end as a shift can.
             do throws(Eigen.Error) {
                 let zero = try factor(0)
                 if zero.shift == 0 && zero.factorization.inertia.negative == 0 { return zero }
@@ -84,7 +78,6 @@ extension Eigen.Lanczos {
         } else if least < 0 {
             shift = least * 2
         } else {
-            // WHY: a singular `A`, as with rigid-body modes, needs a shift just below zero and clear of its rounding.
             shift = fallback
         }
         var round = 0
@@ -109,8 +102,6 @@ extension Eigen.Lanczos {
         var check: (shift: Scalar, negative: Int)? = nil
         let separation = options.tolerance.squareRoot()
         while verified < count {
-            // WHY: a run deflates the eigenvectors found near its shift; the rest were purged from its start vector and
-            // return only through rounding, which acceptance checks for.
             let nearby = values.indices.filter { Swift.abs(values[$0] - sigma) <= reach }
             let pending = values.reduce(0) { $1 > bound ? $0 + 1 : $0 }
             let wanted = Swift.max(count - verified - pending, missing, 1)
@@ -133,9 +124,6 @@ extension Eigen.Lanczos {
                 reach = Swift.max(reach, Swift.abs(pair.value - sigma))
             }
             if accepted == 0 { extra = Swift.min(extra * 2, 64) }
-            // WHY: the check: midway between the highest value found below the first unconverged Ritz value and the value
-            // after it, never inside a cluster closer than rounding can tell apart. Its inertia counts the values
-            // below it.
             let unconverged = run.unconverged.min() ?? Scalar.infinity
             let above = values.filter { $0 > bound }.sorted() + [unconverged]
             var settled = -1
@@ -166,7 +154,6 @@ extension Eigen.Lanczos {
             }
             let below = values.reduce(0) { $1 <= shift ? $0 + 1 : $0 }
             if negative == below {
-                // WHY: everything below the check is found: it becomes the bound, and the next shift.
                 bound = shift
                 verified = negative
                 missing = 0
@@ -180,9 +167,6 @@ extension Eigen.Lanczos {
                 reach = 0
                 check = nil
             } else {
-                // WHY: copies of repeated values are still missing below the check. A run at the same shift from a start
-                // vector purged of every value found has them as its nearest; after two such runs the shift moves
-                // up to the check anyway. More found than counted comes only from a value within rounding of it.
                 missing = Swift.max(negative - below, 0)
                 stalled += 1
                 guard stalled <= 24 else { throw .incomplete }
@@ -201,9 +185,6 @@ extension Eigen.Lanczos {
         return ascending.map { Eigen.Pair(value: values[$0], vector: vectors[$0]) }
     }
 
-    /// Adds a converged pair to those found unless it repeats one: a pair whose eigenvalue lies within rounding of a
-    /// found one that was not deflated is `B`-orthogonalized against it, dropped if little is left, and its residual
-    /// tested again.
     @inlinable
     mutating func accept(_ value: Scalar, _ vector: [Scalar], nearby: [Int], separation: Scalar) -> Bool {
         var x = vector
@@ -227,7 +208,6 @@ extension Eigen.Lanczos {
         return true
     }
 
-    /// Whether `‖A x − λ B x‖₂ ≤ tolerance · (‖A‖ + |λ| ‖B‖) · ‖x‖₂`.
     @inlinable
     func residual(_ value: Scalar, _ x: [Scalar]) -> Bool {
         let ax = a.applied(to: x)
@@ -244,8 +224,6 @@ extension Eigen.Lanczos {
 }
 
 extension Eigen.Lanczos {
-    /// One Lanczos run at `shift`: the eigenpairs above `bound` whose residual meets the tolerance, and the Ritz values
-    /// above `bound` that do not yet.
     @inlinable
     mutating func run(
         shift: Scalar,
@@ -333,8 +311,6 @@ extension Eigen.Lanczos {
         return Run(accepted: accepted, unconverged: unconverged)
     }
 
-    /// Two passes of classical Gram–Schmidt in the `B` inner product against the found eigenvectors at `indices` and
-    /// the first `columns` columns of the basis; `q` is `B w` on entry and on exit.
     @inlinable
     func orthogonalize(_ w: inout [Scalar], _ q: inout [Scalar], against indices: [Int], basis: [Scalar], columns: Int) {
         var round2 = 0
@@ -348,7 +324,6 @@ extension Eigen.Lanczos {
         }
     }
 
-    /// `count` draws from [−1, 1): the start vector of the run on `stream`.
     @usableFromInline
     static func random(count: Int, seed: UInt64, stream: UInt64) -> [Scalar] {
         let key = Threefry.Key(seed: seed)
@@ -359,7 +334,6 @@ extension Eigen.Lanczos {
 }
 
 extension Eigen.Lanczos {
-    /// `xᵀ y` over four running sums.
     @inlinable
     static func dot(_ x: [Scalar], _ y: [Scalar]) -> Scalar {
         precondition(x.count == y.count, "vectors of one length")
@@ -370,7 +344,6 @@ extension Eigen.Lanczos {
         }
     }
 
-    /// The dot product of `count` entries of `x` starting at `start` and the first `count` of `y`.
     @inlinable
     static func dot(_ x: UnsafeBufferPointer<Scalar>, from start: Int, _ y: UnsafeBufferPointer<Scalar>, count: Int) -> Scalar {
         var s0: Scalar = 0
@@ -392,7 +365,6 @@ extension Eigen.Lanczos {
         return (s0 + s1) + (s2 + s3)
     }
 
-    /// `y += factor · x`.
     @inlinable
     static func add(_ y: inout [Scalar], _ factor: Scalar, _ x: [Scalar]) {
         precondition(x.count == y.count, "vectors of one length")
@@ -419,7 +391,6 @@ extension Eigen.Lanczos {
         }
     }
 
-    /// `Vᵀ q` for the first `columns` columns of the column-major `basis`, whose columns have `q.count` rows.
     @inlinable
     static func products(_ basis: [Scalar], columns: Int, _ q: [Scalar]) -> [Scalar] {
         let n = q.count
@@ -460,7 +431,6 @@ extension Eigen.Lanczos {
         return result
     }
 
-    /// `w += V c` over the first `c.count` columns of the column-major `basis`, whose columns have `w.count` rows.
     @inlinable
     static func accumulate(_ w: inout [Scalar], _ basis: [Scalar], _ c: [Scalar]) {
         let n = w.count

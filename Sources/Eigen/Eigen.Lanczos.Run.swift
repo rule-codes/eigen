@@ -1,5 +1,4 @@
 extension Eigen.Lanczos {
-    /// What one run at one shift found.
     @usableFromInline
     struct Run {
         @usableFromInline var accepted: [Eigen.Pair<Scalar>]

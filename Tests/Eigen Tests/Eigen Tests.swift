@@ -39,7 +39,6 @@ extension `Eigen Tests` {
         return values.sorted()
     }
 
-    /// The generalized eigenvalues of dense `a`, `b` by Cholesky reduction and cyclic Jacobi rotations.
     static func dense(_ a: [[Double]], _ b: [[Double]]) -> [Double] {
         let n = a.count
         var l = [[Double]](repeating: [Double](repeating: 0, count: n), count: n)
@@ -58,7 +57,6 @@ extension `Eigen Tests` {
             }
             i += 1
         }
-        // c = L⁻¹ A L⁻ᵀ
         var y = a
         var column = 0
         while column < n {
@@ -200,7 +198,6 @@ extension `Eigen Tests` {
             let pairs = try Eigen.Pencil<Double>.string(points: 400).lowest(5)
             for (index, pair) in pairs.enumerated() {
                 let p = Double(index + 1)
-                // Linear elements with consistent mass overestimate by about (pπh)²/12.
                 let h = 1.0 / 401
                 #expect(Swift.abs(pair.value / (p * p * Double.pi * Double.pi) - 1) < pow(p * Double.pi * h, 2) / 10)
             }
@@ -248,7 +245,6 @@ extension `Eigen Tests` {
 
         @Test
         func `A rectangular plate's lowest modes approach π⁴((p/a)² + (q/b)²)²`() throws {
-            // 1.5 by 1, h = 1/40.
             let h = 1.0 / 40
             let pencil = try Eigen.Pencil<Double>.plate(rows: 39, columns: 59, spacing: h)
             let pairs = try pencil.lowest(4)

@@ -2,14 +2,6 @@ public import Eigen
 import Sparse_Test_Support
 
 extension Eigen.Pencil {
-    /// A string of unit length, tension and density in `points` nodes of linear elements with the consistent mass
-    /// matrix, `A = (1/h) tridiag(−1, 2, −1)` and `B = (h/6) tridiag(1, 4, 1)` away from the ends.
-    ///
-    /// Fixed at both ends, the nodes are interior, `h = 1/(points + 1)`, and the eigenvalues are
-    /// `(6/h²)(1 − c)/(2 + c)` with `c = cos(pπh)` for `p` in `1...points`; the continuum's are `(pπ)²`.
-    /// Free at both ends, the nodes include the ends, `h = 1/(points − 1)`, `A` is singular with the rigid translation
-    /// as the mode of eigenvalue zero, and the eigenvalues are the same expression with `c = cos(pπh)` for `p` in
-    /// `0..<points`.
     public static func string(points: Cardinal, ends: Ends = .fixed) throws(Eigen.Error) -> Self {
         let fixed = ends == .fixed
         let points = Int(bitPattern: points)
@@ -46,11 +38,6 @@ extension Eigen.Pencil {
         return try Self(a, b)
     }
 
-    /// A simply supported rectangular plate of unit bending stiffness and mass per area on a `rows × columns` grid of
-    /// interior points `h` apart: `A` is the squared five-point Laplacian over `h⁴` and `B` the identity.
-    ///
-    /// Its eigenvalues are `((4/h²)(sin²(pπ/(2(columns+1))) + sin²(qπ/(2(rows+1)))))²`; the continuum's, for a plate
-    /// `(columns + 1)h` by `(rows + 1)h`, are `π⁴((p/width)² + (q/height)²)²`.
     public static func plate(rows: Cardinal, columns: Cardinal, spacing h: Scalar) throws(Eigen.Error) -> Self {
         let a: Sparse.Symmetric<Scalar>
         let b: Sparse.Symmetric<Scalar>
@@ -64,7 +51,6 @@ extension Eigen.Pencil {
         return try Self(a, b)
     }
 
-    /// The largest relative residual of `pairs`: `‖A x − λ B x‖ / ((‖A‖ + |λ| ‖B‖) ‖x‖)` in the 2-norm.
     @inlinable
     public func residual(of pairs: [Eigen.Pair<Scalar>]) -> Scalar {
         let normA = a.norm
@@ -83,7 +69,6 @@ extension Eigen.Pencil {
         }
     }
 
-    /// The largest entry of `Xᵀ B X − I` for the vectors of `pairs`: how far they are from `B`-orthonormal.
     @inlinable
     public func orthogonality(of pairs: [Eigen.Pair<Scalar>]) -> Scalar {
         let products = pairs.map { b.applied(to: $0.vector) }

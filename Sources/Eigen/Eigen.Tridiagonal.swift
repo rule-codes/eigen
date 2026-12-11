@@ -1,12 +1,8 @@
 extension Eigen {
-    /// A symmetric tridiagonal matrix: its diagonal and the entries just beside it.
     public struct Tridiagonal<Scalar: BinaryFloatingPoint> {
-        /// The diagonal, `order` entries.
         public let diagonal: [Scalar]
-        /// The entries at `(i, i + 1)` and `(i + 1, i)`, `order − 1` of them.
         public let subdiagonal: [Scalar]
 
-        /// Fails with `.order` unless there is one fewer off-diagonal entry than diagonal ones (none for an empty matrix).
         @inlinable
         public init(diagonal: [Scalar], subdiagonal: [Scalar]) throws(Eigen.Error) {
             guard subdiagonal.count == diagonal.dropFirst().count else { throw .order }
@@ -21,13 +17,11 @@ extension Eigen.Tridiagonal: Hashable where Scalar: Hashable {}
 extension Eigen.Tridiagonal: Sendable where Scalar: Sendable {}
 
 extension Eigen.Tridiagonal {
-    /// The eigenvalues, ascending.
     @inlinable
     public var values: [Scalar] {
         Self.decomposed(diagonal: diagonal, subdiagonal: subdiagonal, rows: 0).values
     }
 
-    /// The eigenpairs, ascending by value, each vector of unit length; together the vectors are orthonormal.
     @inlinable
     public var pairs: [Eigen.Pair<Scalar>] {
         let order = diagonal.count
@@ -37,11 +31,6 @@ extension Eigen.Tridiagonal {
         }
     }
 
-    /// Implicit QL with Wilkinson shifts (the EISPACK `tql2` iteration), ascending.
-    ///
-    /// `rows` is the number of trailing rows of the eigenvector matrix to carry: the order for every vector, 1 for the
-    /// last component of each, which is what a Lanczos convergence test needs, or 0 for none. `vectors` holds them
-    /// eigenvector by eigenvector.
     @inlinable
     internal static func decomposed(
         diagonal: [Scalar],
@@ -55,7 +44,6 @@ extension Eigen.Tridiagonal {
         var z = [Scalar](repeating: 0, count: order * rows)
         var row = 0
         while row < rows {
-            // WHY: row `row` of the carried block is row `order − rows + row` of the identity.
             z[(order - rows + row) * rows + row] = 1
             row += 1
         }
