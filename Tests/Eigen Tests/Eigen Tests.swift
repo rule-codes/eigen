@@ -275,6 +275,48 @@ extension `Eigen Tests` {
         }
 
         @Test
+        func `The lowest k values come ascending, one vector each, and the inertia counts k below the next`() throws {
+            let pencil = try Eigen.Pencil<Double>.string(points: 200)
+            let pairs = try pencil.lowest(21)
+            let lowest = Array(pairs.prefix(20))
+            #expect(lowest.count == 20)
+            #expect(zip(lowest, lowest.dropFirst()).allSatisfy { $0.value <= $1.value })
+            #expect(lowest.allSatisfy { $0.vector.count == 200 })
+            let shift = (pairs[19].value + pairs[20].value) / 2
+            let factorization = try pencil.a.adding(pencil.b, scaledBy: -shift).factorization()
+            #expect(factorization.inertia.negative == 20)
+        }
+
+        @Test
+        func `A solver that cannot verify the count fails with incomplete`() throws {
+            let pencil = try Eigen.Pencil<Double>.string(points: 50)
+            #expect(throws: Eigen.Error.incomplete) { try pencil.lowest(3, options: .init(tolerance: 0)) }
+        }
+
+        @Test
+        func `Every pair meets the residual bound at the default tolerance`() throws {
+            let tolerance = Eigen.Pencil<Double>.Options().tolerance
+            let string = try Eigen.Pencil<Double>.string(points: 300)
+            #expect(string.residual(of: try string.lowest(20)) <= tolerance)
+            let plate = try Eigen.Pencil<Double>.plate(rows: 20, columns: 20, spacing: 1.0 / 21)
+            #expect(plate.residual(of: try plate.lowest(20)) <= tolerance)
+        }
+
+        @Test
+        func `The default tolerance is ε to the power three quarters, about 1.8e-12 for Double`() {
+            let tolerance = Eigen.Pencil<Double>.Options().tolerance
+            #expect(Swift.abs(tolerance / pow(Double.ulpOfOne, 0.75) - 1) < 1e-12)
+            #expect(Swift.abs(tolerance - 1.8e-12) < 0.05e-12)
+        }
+
+        @Test
+        func `The same pencil, options and seed give the same pairs`() throws {
+            let pencil = try Eigen.Pencil<Double>.plate(rows: 15, columns: 15, spacing: 1.0 / 16)
+            let options = Eigen.Pencil<Double>.Options(seed: 7)
+            #expect(try pencil.lowest(12, options: options) == pencil.lowest(12, options: options))
+        }
+
+        @Test
         func `Bad questions are refused`() throws {
             let pencil = try Eigen.Pencil<Double>.string(points: 5)
             #expect(throws: Eigen.Error.count) { try pencil.lowest(6) }
