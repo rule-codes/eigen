@@ -38,9 +38,12 @@ extension Eigen.Tridiagonal {
         rows: Int
     ) -> (values: [Scalar], vectors: [Scalar]) {
         let order = diagonal.count
-        var d = diagonal
-        var e = subdiagonal + [0]
         if order == 0 { return ([], []) }
+        var d = diagonal
+        var e: [Scalar] = []
+        e.reserveCapacity(order)
+        e.append(contentsOf: subdiagonal)
+        e.append(0)
         var z = [Scalar](repeating: 0, count: order * rows)
         var row = 0
         while row < rows {
@@ -102,16 +105,25 @@ extension Eigen.Tridiagonal {
             }
             l += 1
         }
-        let sorted = (0..<order).sorted { d[$0] < d[$1] }
-        var vectors = [Scalar](repeating: 0, count: order * rows)
-        for (index, original) in sorted.enumerated() {
-            var row = 0
-            while row < rows {
-                vectors[index * rows + row] = z[original * rows + row]
-                row += 1
+        var index = 0
+        while index < order {
+            var least = index
+            var other = index + 1
+            while other < order {
+                if d[other] < d[least] { least = other }
+                other += 1
             }
+            if least != index {
+                d.swapAt(index, least)
+                var row = 0
+                while row < rows {
+                    z.swapAt(index * rows + row, least * rows + row)
+                    row += 1
+                }
+            }
+            index += 1
         }
-        return (sorted.map { d[$0] }, vectors)
+        return (d, z)
     }
 
     @inlinable
