@@ -102,7 +102,8 @@ extension Eigen.Lanczos {
         var check: (shift: Scalar, negative: Int)? = nil
         let separation = options.tolerance.squareRoot()
         while verified < count {
-            let nearby = values.indices.filter { Swift.abs(values[$0] - sigma) <= reach }
+            var nearby: [Int] = []
+            for index in values.indices where Swift.abs(values[index] - sigma) <= reach { nearby.append(index) }
             let pending = values.reduce(0) { $1 > bound ? $0 + 1 : $0 }
             let wanted = Swift.max(count - verified - pending, missing, 1)
             let size = Swift.min(
@@ -125,7 +126,10 @@ extension Eigen.Lanczos {
             }
             if accepted == 0 { extra = Swift.min(extra * 2, 64) }
             let unconverged = run.unconverged.min() ?? Scalar.infinity
-            let above = values.filter { $0 > bound }.sorted() + [unconverged]
+            var above: [Scalar] = []
+            for value in values where value > bound { above.append(value) }
+            above.sort()
+            above.append(unconverged)
             var settled = -1
             for index in above.indices.dropLast() where above[index] < unconverged {
                 let gap = above[index + 1] - above[index]
