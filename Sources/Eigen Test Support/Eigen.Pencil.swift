@@ -74,7 +74,7 @@ extension Eigen.Pencil {
         let products = pairs.map { b.applied(to: $0.vector) }
         var worst: Scalar = 0
         pairs.indices.forEach { i in
-            pairs.indices.filter { $0 >= i }.forEach { j in
+            for j in i..<pairs.count {
                 var sum: Scalar = 0
                 products[j].indices.forEach { row in sum += pairs[i].vector[row] * products[j][row] }
                 worst = Swift.max(worst, Swift.abs(sum - (i == j ? 1 : 0)))
