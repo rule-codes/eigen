@@ -22,3 +22,5 @@ extension Eigen.Pencil {
 
 extension Eigen.Pencil.Options: Equatable {}
 extension Eigen.Pencil.Options: Sendable where Scalar: Sendable {}
+
+extension Eigen.Pencil.Options: Swift.Hashable where Scalar: Swift.Hashable {}

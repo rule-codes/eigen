@@ -25,3 +25,5 @@ extension Eigen.Pencil {
         return try solver.lowest(count)
     }
 }
+
+extension Eigen.Pencil: Swift.Hashable where Scalar: Swift.Hashable {}
