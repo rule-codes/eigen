@@ -277,11 +277,11 @@ extension Eigen.Lanczos {
                     subdiagonal: Array(betas.prefix(steps - 1)),
                     rows: 1
                 )
-                let converged = estimate.values.indices.filter { index in
+                let converged = estimate.values.indices.count { index in
                     let theta = estimate.values[index]
                     return theta != 0 && shift + 1 / theta > bound
                         && Swift.abs(beta * estimate.vectors[index]) <= tolerance * Swift.abs(theta)
-                }.count
+                }
                 if converged >= wanted { break }
             }
         }
