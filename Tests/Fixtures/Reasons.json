@@ -29,9 +29,16 @@
   },
   {
     "place": "Sources/Eigen/Eigen.Lanczos.swift Eigen.Lanczos.run comparison",
-    "digest": "9988dafd37c7c2d0",
+    "digest": "b47719eb464f8e2a",
     "claim": "unnoticeable",
     "reason": "This line only says after which steps the run looks whether it can stop early, so the change only moves the moment it stops: it costs speed. A run that stops at another step gives no wrong pair, for pair(_:_:_:) lets a pair through only when residual(_:_:) holds, and lowest(_:) returns only when the number of pairs below a shift is the number that the inertia at that shift gives.",
+    "writer": 9995
+  },
+  {
+    "place": "Sources/Eigen/Eigen.Lanczos.swift Eigen.Lanczos.lowest unrun",
+    "digest": "7c8a5db0feef7cc2",
+    "claim": "unreachable",
+    "reason": "Sparse throws in this block only for a vector whose length is not the order of the matrix. The vectors that the solver makes itself come from random(count:seed:stream:) and pair(_:_:_:), which take their length from order, the count of the diagonal of a, and init(_:_:) of Pencil lets b in only with the same order. Each call of Sparse writes in place in such a vector. The compiler asks for the catch, because lowest(_:) throws Eigen.Error.",
     "writer": 9995
   }
 ]
