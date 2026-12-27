@@ -18,9 +18,9 @@ extension Eigen.Pencil: Sendable where Scalar: Sendable {}
 extension Eigen.Pencil {
     @inlinable
     public func lowest(_ count: Cardinal, options: Options = Options()) throws(Eigen.Error) -> [Eigen.Pair<Scalar>] {
-        let count = Int(bitPattern: count)
+        let count = Int(clamping: count)
         guard count <= a.order else { throw .count }
-        if count == 0 { return [] }
+        guard count > 0 else { return [] }
         var solver = try Eigen.Lanczos(pencil: self, options: options)
         return try solver.lowest(count)
     }

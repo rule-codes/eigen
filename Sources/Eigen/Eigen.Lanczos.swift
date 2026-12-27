@@ -7,11 +7,11 @@ extension Eigen {
         @usableFromInline let b: Sparse.Symmetric<Scalar>
         @usableFromInline let options: Eigen.Pencil<Scalar>.Options
         @usableFromInline let order: Int
-        @usableFromInline let elimination: Sparse.Elimination
+        @usableFromInline let least: Scalar
+        @usableFromInline var elimination: Sparse.Elimination? = nil
         @usableFromInline let normA: Scalar
         @usableFromInline let normB: Scalar
-        @usableFromInline var values: [Scalar] = []
-        @usableFromInline var vectors: [[Scalar]] = []
+        @usableFromInline var found: [Eigen.Pair<Scalar>] = []
         @usableFromInline var stream: UInt64 = 0
 
         @inlinable
@@ -19,14 +19,14 @@ extension Eigen {
             self.a = pencil.a
             self.b = pencil.b
             self.options = options
-            self.order = pencil.a.order
-            let union: Sparse.Symmetric<Scalar>
-            do throws(Sparse.Error) {
-                union = try pencil.a.adding(pencil.b, scaledBy: 0)
-            } catch {
-                throw .order
+            let diagonal = pencil.a.diagonal
+            var least = Scalar.infinity
+            for (stiffness, mass) in zip(diagonal, pencil.b.diagonal) {
+                guard mass > 0 else { throw .shift }
+                least = Swift.min(least, stiffness / mass)
             }
-            self.elimination = Sparse.Elimination(union.pattern)
+            self.order = diagonal.count
+            self.least = least
             self.normA = pencil.a.norm
             self.normB = pencil.b.norm
         }
@@ -35,16 +35,18 @@ extension Eigen {
 
 extension Eigen.Lanczos {
     @inlinable
-    func factor(_ shift: Scalar) throws(Eigen.Error) -> (shift: Scalar, factorization: Sparse.Symmetric<Scalar>.Factorization) {
+    mutating func factor(_ shift: Scalar) throws(Eigen.Error) -> (shift: Scalar, factorization: Sparse.Symmetric<Scalar>.Factorization) {
         var sigma = shift
         let scale = Swift.max(normA / Swift.max(normB, Scalar.leastNormalMagnitude), Scalar.leastNormalMagnitude)
         var attempt = 0
         while attempt < 8 {
             do throws(Sparse.Error) {
                 let matrix = try a.adding(b, scaledBy: -sigma)
+                let elimination = self.elimination ?? Sparse.Elimination(matrix.pattern)
+                self.elimination = elimination
                 return (sigma, try Sparse.Symmetric<Scalar>.Factorization(matrix, elimination: elimination))
             } catch {
-                sigma += Scalar(attempt + 1) * Scalar.ulpOfOne.squareRoot() * Swift.max(Swift.abs(sigma), scale) * 1e-3
+                sigma += Scalar(attempt + 1) * Scalar.ulpOfOne.squareRoot() * Swift.max(sigma.magnitude, scale) * 1e-3
             }
             attempt += 1
         }
@@ -52,39 +54,15 @@ extension Eigen.Lanczos {
     }
 
     @inlinable
-    func start() throws(Eigen.Error) -> (shift: Scalar, factorization: Sparse.Symmetric<Scalar>.Factorization) {
-        let diagonalA = a.diagonal
-        let diagonalB = b.diagonal
-        var least = Scalar.infinity
-        var index = 0
-        while index < order {
-            guard diagonalB[index] > 0 else { throw .shift }
-            least = Swift.min(least, diagonalA[index] / diagonalB[index])
-            index += 1
-        }
+    mutating func start() throws(Eigen.Error) -> (shift: Scalar, factorization: Sparse.Symmetric<Scalar>.Factorization) {
         let scale = normA / normB
-        let fallback = -scale * Scalar.ulpOfOne.squareRoot()
-        var shift: Scalar
-        if let given = options.shift {
-            shift = given
-        } else if least > 0 {
-            do throws(Eigen.Error) {
-                let zero = try factor(0)
-                if zero.shift == 0 && zero.factorization.inertia.negative == 0 { return zero }
-                shift = fallback
-            } catch {
-                shift = fallback
-            }
-        } else if least < 0 {
-            shift = least * 2
-        } else {
-            shift = fallback
-        }
+        var shift = options.shift ?? Swift.min(least + least, 0)
+        let growth: Scalar = 9
         var round = 0
         while round < 64 {
             let found = try factor(shift)
             if found.factorization.inertia.negative == 0 { return found }
-            shift = found.shift - Swift.max(Swift.abs(found.shift), scale * Scalar.ulpOfOne) * 9
+            shift = found.shift - Swift.max(found.shift.magnitude, scale * Scalar.ulpOfOne) * growth
             round += 1
         }
         throw .shift
@@ -96,55 +74,41 @@ extension Eigen.Lanczos {
         var bound = sigma
         var verified = 0
         var reach: Scalar = 0
-        var extra = 1
         var missing = 0
         var stalled = 0
         var check: (shift: Scalar, negative: Int)? = nil
         let separation = options.tolerance.squareRoot()
         while verified < count {
-            var nearby: [Int] = []
-            for index in values.indices where Swift.abs(values[index] - sigma) <= reach { nearby.append(index) }
-            let pending = values.reduce(0) { $1 > bound ? $0 + 1 : $0 }
-            let wanted = Swift.max(count - verified - pending, missing, 1)
-            let size = Swift.min(
-                options.basis.map { Swift.max(Int(bitPattern: $0), 1) } ?? Swift.min(Swift.max(2 * wanted + 20, 40), 300) * extra,
-                order - values.count
-            )
-            guard size > 0 else { throw .incomplete }
+            guard found.count < order else { throw .incomplete }
+            let nearby = found.filter { ($0.value - sigma).magnitude <= reach }
+            let wanted = Swift.max(Swift.max(count - found.count, missing), 1)
+            let size =
+                options.basis.map { Swift.max(Int(clamping: $0), 1) }
+                ?? Swift.max(2 * Swift.min(wanted, 140) + 20, 40) << Swift.min(stalled, 6)
             let run = self.run(
                 shift: sigma,
                 factorization: factorization,
-                nearby: nearby,
+                nearby: nearby.map(\.vector),
                 bound: bound,
                 wanted: wanted,
-                size: size
+                size: Swift.min(size, order - found.count)
             )
-            var accepted = 0
-            for pair in run.accepted where accept(pair.value, pair.vector, nearby: nearby, separation: separation) {
-                accepted += 1
-                reach = Swift.max(reach, Swift.abs(pair.value - sigma))
+            for pair in run.accepted where accept(pair, separation: separation) {
+                reach = Swift.max(reach, (pair.value - sigma).magnitude)
             }
-            if accepted == 0 { extra = Swift.min(extra * 2, 64) }
             let unconverged = run.unconverged.min() ?? Scalar.infinity
             var above: [Scalar] = []
-            for value in values where value > bound { above.append(value) }
+            for pair in found where pair.value > bound { above.append(pair.value) }
             above.sort()
             above.append(unconverged)
-            var settled = -1
-            for index in above.indices.dropLast() where above[index] < unconverged {
-                let gap = above[index + 1] - above[index]
-                let scale = Swift.max(Swift.abs(above[index]), Swift.abs(above[index + 1]))
-                if !above[index + 1].isFinite || gap > separation * scale { settled = index }
+            var settled: (low: Scalar, high: Scalar)? = nil
+            for (low, high) in zip(above, above.dropFirst()) where low < unconverged {
+                if !high.isFinite || high - low > separation * Swift.max(low.magnitude, high.magnitude) { settled = (low, high) }
             }
             var next: (shift: Scalar, factorization: Sparse.Symmetric<Scalar>.Factorization)? = nil
-            if settled >= 0 {
-                let candidate: Scalar
-                if above[settled + 1].isFinite {
-                    candidate = above[settled] + (above[settled + 1] - above[settled]) / 2
-                } else {
-                    let step = Swift.max(above[settled] - bound, Swift.abs(above[settled]) * separation)
-                    candidate = above[settled] + step / 2
-                }
+            if let (low, high) = settled {
+                let step = high.isFinite ? high - low : Swift.max(low - bound, low.magnitude * separation)
+                let candidate = low + step / 2
                 if check?.shift != candidate {
                     let shifted = try factor(candidate)
                     next = shifted
@@ -152,78 +116,60 @@ extension Eigen.Lanczos {
                 }
             }
             guard let (shift, negative) = check else {
+                guard stalled != 24 else { throw .incomplete }
                 stalled += 1
-                guard stalled <= 24 else { throw .incomplete }
                 continue
             }
-            let below = values.reduce(0) { $1 <= shift ? $0 + 1 : $0 }
+            let below = found.count { $0.value <= shift }
             if negative == below {
                 bound = shift
-                verified = negative
+                verified = below
                 missing = 0
                 stalled = 0
-                if let next {
-                    sigma = next.shift
-                    factorization = next.factorization
-                } else {
-                    (sigma, factorization) = try factor(shift)
-                }
-                reach = 0
                 check = nil
             } else {
-                missing = Swift.max(negative - below, 0)
+                guard stalled != 24 else { throw .incomplete }
+                missing = negative > below ? negative - below : 0
                 stalled += 1
-                guard stalled <= 24 else { throw .incomplete }
-                if stalled % 3 == 0 {
-                    if let next {
-                        sigma = next.shift
-                        factorization = next.factorization
-                    } else {
-                        (sigma, factorization) = try factor(shift)
-                    }
-                    reach = 0
-                }
+            }
+            if stalled % 3 == 0 {
+                (sigma, factorization) = if let next { next } else { try factor(shift) }
+                reach = 0
             }
         }
-        let ascending = values.indices.sorted { values[$0] < values[$1] }.prefix(count)
-        return ascending.map { Eigen.Pair(value: values[$0], vector: vectors[$0]) }
+        return Array(found.sorted { $0.value < $1.value }.prefix(count))
     }
 
     @inlinable
-    mutating func accept(_ value: Scalar, _ vector: [Scalar], nearby: [Int], separation: Scalar) -> Bool {
-        var x = vector
-        let close = values.indices.filter { index in
-            Swift.abs(values[index] - value) <= separation * Swift.max(Swift.abs(value), Swift.abs(values[index]))
+    mutating func accept(_ pair: Eigen.Pair<Scalar>, separation: Scalar) -> Bool {
+        let close = found.filter {
+            ($0.value - pair.value).magnitude <= separation * Swift.max(pair.value.magnitude, $0.value.magnitude)
         }
-        if !close.isEmpty && close.contains(where: { !nearby.contains($0) }) {
-            var bx = b.applied(to: x)
-            for index in close {
-                let overlap = Self.dot(vectors[index], bx)
-                Self.add(&x, -overlap, vectors[index])
-            }
-            b.apply(to: x, into: &bx)
-            let length = Self.dot(x, bx).squareRoot()
-            guard length > 1 / 2 else { return false }
-            Self.scale(&x, by: 1 / length)
-            guard residual(value, x) else { return false }
+        if close.isEmpty {
+            found.append(pair)
+            return true
         }
-        values.append(value)
-        vectors.append(x)
+        let vectors = close.map(\.vector)
+        var x = pair.vector
+        var bx = b.applied(to: x)
+        Self.add(&x, -1, vectors, Self.products(vectors, bx))
+        b.apply(to: x, into: &bx)
+        let length = Self.dot(x, bx).squareRoot()
+        guard length > 1 / 2 else { return false }
+        Self.scale(&x, by: 1 / length)
+        guard residual(pair.value, x) else { return false }
+        found.append(Eigen.Pair(value: pair.value, vector: x))
         return true
     }
 
     @inlinable
     func residual(_ value: Scalar, _ x: [Scalar]) -> Bool {
-        let ax = a.applied(to: x)
-        let bx = b.applied(to: x)
         var sum: Scalar = 0
-        var row = 0
-        while row < order {
-            let r = ax[row] - value * bx[row]
+        for (stiffness, mass) in zip(a.applied(to: x), b.applied(to: x)) {
+            let r = stiffness - value * mass
             sum += r * r
-            row += 1
         }
-        return sum.squareRoot() <= options.tolerance * (normA + Swift.abs(value) * normB) * Self.dot(x, x).squareRoot()
+        return sum.squareRoot() <= options.tolerance * (normA + value.magnitude * normB) * Self.dot(x, x).squareRoot()
     }
 }
 
@@ -232,78 +178,61 @@ extension Eigen.Lanczos {
     mutating func run(
         shift: Scalar,
         factorization: Sparse.Symmetric<Scalar>.Factorization,
-        nearby: [Int],
+        nearby: [[Scalar]],
         bound: Scalar,
         wanted: Int,
         size: Int
     ) -> Run {
-        let n = order
         let tolerance = options.tolerance
         stream += 1
-        var w = Self.random(count: n, seed: options.seed, stream: stream)
-        var basis = [Scalar](repeating: 0, count: n * size)
-        var alphas: [Scalar] = []
-        var betas: [Scalar] = []
-        var q = [Scalar](repeating: 0, count: n)
+        var w = Self.random(count: order, seed: options.seed, stream: stream)
+        var q = w
         b.apply(to: w, into: &q)
-        orthogonalize(&w, &q, against: Array(values.indices), basis: basis, columns: 0)
+        orthogonalize(&w, &q, against: found.map(\.vector), [])
         var beta = Self.dot(w, q).squareRoot()
         guard beta > 0 else { return Run(accepted: [], unconverged: []) }
-        Self.scale(&w, by: 1 / beta)
-        Self.scale(&q, by: 1 / beta)
-        var p = q
-        var steps = 0
-        while steps < size {
-            basis.replaceSubrange((steps * n)..<((steps + 1) * n), with: w)
-            factorization.solve(p, into: &w)
-            let alpha = Self.dot(w, p)
+        var basis: [[Scalar]] = []
+        basis.reserveCapacity(size)
+        var alphas: [Scalar] = []
+        var betas: [Scalar] = []
+        while true {
+            Self.scale(&w, by: 1 / beta)
+            Self.scale(&q, by: 1 / beta)
+            basis.append(w)
+            factorization.solve(q, into: &w)
+            let alpha = Self.dot(w, q)
             alphas.append(alpha)
             b.apply(to: w, into: &q)
-            orthogonalize(&w, &q, against: nearby, basis: basis, columns: steps + 1)
+            orthogonalize(&w, &q, against: nearby, basis)
             beta = Self.dot(w, q).squareRoot()
-            steps += 1
-            if !(beta > Scalar.ulpOfOne * Swift.abs(alpha)) {
+            if !(beta > Scalar.ulpOfOne * alpha.magnitude) {
                 beta = 0
                 break
             }
-            betas.append(beta)
-            if steps == size { break }
-            Self.scale(&w, by: 1 / beta)
-            Self.scale(&q, by: 1 / beta)
-            p = q
-            if steps >= wanted && steps % 10 == 0 {
-                let estimate = Eigen.Tridiagonal.decomposed(
-                    diagonal: alphas,
-                    subdiagonal: Array(betas.prefix(steps - 1)),
-                    rows: 1
-                )
-                let converged = estimate.values.indices.count { index in
-                    let theta = estimate.values[index]
-                    return theta != 0 && shift + 1 / theta > bound
-                        && Swift.abs(beta * estimate.vectors[index]) <= tolerance * Swift.abs(theta)
+            if basis.count >= size { break }
+            if basis.count >= wanted && basis.count % 10 == 0 {
+                let estimate = Eigen.Tridiagonal.columns(diagonal: alphas, subdiagonal: betas, vectors: false)
+                let converged = estimate.count { column in
+                    column.value != 0 && shift + 1 / column.value > bound
+                        && (beta * column.last).magnitude <= tolerance * column.value.magnitude
                 }
                 if converged >= wanted { break }
             }
+            betas.append(beta)
         }
-        let ritz = Eigen.Tridiagonal.decomposed(
-            diagonal: alphas,
-            subdiagonal: Array(betas.prefix(steps - 1)),
-            rows: steps
-        )
         var accepted: [Eigen.Pair<Scalar>] = []
         var unconverged: [Scalar] = []
-        var bx = [Scalar](repeating: 0, count: n)
-        let candidates = ritz.values.indices.filter { ritz.values[$0] != 0 && shift + 1 / ritz.values[$0] > bound }
-        for index in candidates {
-            let theta = ritz.values[index]
-            let value = shift + 1 / theta
-            let last = ritz.vectors[index * steps + steps - 1]
-            guard Swift.abs(beta * last) <= 10 * tolerance * Swift.abs(theta) else {
+        var bx = q
+        let slack: Scalar = 10
+        for ritz in Eigen.Tridiagonal.columns(diagonal: alphas, subdiagonal: betas, vectors: true) {
+            let value = shift + 1 / ritz.value
+            guard ritz.value != 0 && value > bound else { continue }
+            guard (beta * ritz.last).magnitude <= slack * tolerance * ritz.value.magnitude else {
                 unconverged.append(value)
                 continue
             }
-            var x = [Scalar](repeating: 0, count: n)
-            Self.accumulate(&x, basis, Array(ritz.vectors[(index * steps)..<((index + 1) * steps)]))
+            var x = [Scalar](repeating: 0, count: w.count)
+            Self.add(&x, 1, basis, ritz.vector)
             b.apply(to: x, into: &bx)
             Self.scale(&x, by: 1 / Self.dot(x, bx).squareRoot())
             if residual(value, x) {
@@ -316,23 +245,25 @@ extension Eigen.Lanczos {
     }
 
     @inlinable
-    func orthogonalize(_ w: inout [Scalar], _ q: inout [Scalar], against indices: [Int], basis: [Scalar], columns: Int) {
-        var round2 = 0
-        while round2 < 2 {
-            let found = indices.map { Self.dot(vectors[$0], q) }
-            let coefficients = Self.products(basis, columns: columns, q)
-            for (position, index) in indices.enumerated() { Self.add(&w, -found[position], vectors[index]) }
-            Self.accumulate(&w, basis, coefficients.map { -$0 })
+    func orthogonalize(_ w: inout [Scalar], _ q: inout [Scalar], against known: [[Scalar]], _ basis: [[Scalar]]) {
+        var round = 0
+        while round < 2 {
+            let overlaps = Self.products(known, q)
+            let coefficients = Self.products(basis, q)
+            Self.add(&w, -1, known, overlaps)
+            Self.add(&w, -1, basis, coefficients)
             b.apply(to: w, into: &q)
-            round2 += 1
+            round += 1
         }
     }
 
     @usableFromInline
     static func random(count: Int, seed: UInt64, stream: UInt64) -> [Scalar] {
         let key = Threefry.Key(seed: seed)
+        let half: Scalar = 0.5
         return (0..<count).map { index in
-            Threefry.unit(key: key, stream: stream, index: UInt64(index), as: Scalar.self) * 2 - 1
+            let centred = Threefry.unit(key: key, stream: stream, index: UInt64(index), as: Scalar.self) - half
+            return centred + centred
         }
     }
 }
@@ -340,48 +271,29 @@ extension Eigen.Lanczos {
 extension Eigen.Lanczos {
     @inlinable
     static func dot(_ x: [Scalar], _ y: [Scalar]) -> Scalar {
-        precondition(x.count == y.count, "vectors of one length")
-        return x.withUnsafeBufferPointer { x in
-            y.withUnsafeBufferPointer { y in
-                unsafe dot(x, from: 0, y, count: x.count)
-            }
-        }
-    }
-
-    @inlinable
-    static func dot(_ x: UnsafeBufferPointer<Scalar>, from start: Int, _ y: UnsafeBufferPointer<Scalar>, count: Int) -> Scalar {
-        var s0: Scalar = 0
+        let x = x.span
+        let y = y.span
+        var s0 = Scalar.nan
         var s1: Scalar = 0
         var s2: Scalar = 0
         var s3: Scalar = 0
-        var index = 0
-        while index + 4 <= count {
-            unsafe s0 += x[start + index] * y[index]
-            unsafe s1 += x[start + index + 1] * y[index + 1]
-            unsafe s2 += x[start + index + 2] * y[index + 2]
-            unsafe s3 += x[start + index + 3] * y[index + 3]
-            index += 4
-        }
-        while index < count {
-            unsafe s0 += x[start + index] * y[index]
-            index += 1
-        }
-        return (s0 + s1) + (s2 + s3)
-    }
-
-    @inlinable
-    static func add(_ y: inout [Scalar], _ factor: Scalar, _ x: [Scalar]) {
-        precondition(x.count == y.count, "vectors of one length")
-        if factor == 0 { return }
-        y.withUnsafeMutableBufferPointer { y in
-            x.withUnsafeBufferPointer { x in
-                var index = 0
-                while index < y.count {
-                    unsafe y[index] += factor * x[index]
-                    index += 1
-                }
+        if x.count == y.count {
+            s0 = 0
+            var last = 3
+            while last < x.count {
+                unsafe s0 += x[unchecked: last - 3] * y[unchecked: last - 3]
+                unsafe s1 += x[unchecked: last - 2] * y[unchecked: last - 2]
+                unsafe s2 += x[unchecked: last - 1] * y[unchecked: last - 1]
+                unsafe s3 += x[unchecked: last] * y[unchecked: last]
+                last += 4
+            }
+            var index = last - 3
+            while index < x.count {
+                unsafe s0 += x[unchecked: index] * y[unchecked: index]
+                index += 1
             }
         }
+        return (s0 + s1) + (s2 + s3)
     }
 
     @inlinable
@@ -396,78 +308,110 @@ extension Eigen.Lanczos {
     }
 
     @inlinable
-    static func products(_ basis: [Scalar], columns: Int, _ q: [Scalar]) -> [Scalar] {
-        let n = q.count
-        var result = [Scalar](repeating: 0, count: columns)
-        basis.withUnsafeBufferPointer { v in
-            q.withUnsafeBufferPointer { q in
-                var column = 0
-                while column + 4 <= columns {
-                    let a = column * n
-                    let b = a + n
-                    let c = b + n
-                    let d = c + n
-                    var sa: Scalar = 0
-                    var sb: Scalar = 0
-                    var sc: Scalar = 0
-                    var sd: Scalar = 0
-                    var row = 0
-                    while row < n {
-                        let x = unsafe q[row]
-                        unsafe sa += v[a + row] * x
-                        unsafe sb += v[b + row] * x
-                        unsafe sc += v[c + row] * x
-                        unsafe sd += v[d + row] * x
-                        row += 1
-                    }
-                    result[column] = sa
-                    result[column + 1] = sb
-                    result[column + 2] = sc
-                    result[column + 3] = sd
-                    column += 4
-                }
-                while column < columns {
-                    result[column] = unsafe dot(v, from: column * n, q, count: n)
-                    column += 1
-                }
-            }
+    static func products(_ columns: [[Scalar]], _ q: [Scalar]) -> [Scalar] {
+        var result: [Scalar] = []
+        result.reserveCapacity(columns.count)
+        var last = 3
+        while last < columns.count {
+            let four = products(columns[last - 3], columns[last - 2], columns[last - 1], columns[last], q)
+            result.append(four.0)
+            result.append(four.1)
+            result.append(four.2)
+            result.append(four.3)
+            last += 4
+        }
+        var column = last - 3
+        while column < columns.count {
+            result.append(dot(columns[column], q))
+            column += 1
         }
         return result
     }
 
     @inlinable
-    static func accumulate(_ w: inout [Scalar], _ basis: [Scalar], _ c: [Scalar]) {
-        let n = w.count
-        let columns = c.count
-        basis.withUnsafeBufferPointer { v in
-            w.withUnsafeMutableBufferPointer { w in
-                var column = 0
-                while column + 4 <= columns {
-                    let a = column * n
-                    let b = a + n
-                    let c2 = b + n
-                    let d = c2 + n
-                    let ca = c[column]
-                    let cb = c[column + 1]
-                    let cc = c[column + 2]
-                    let cd = c[column + 3]
-                    var row = 0
-                    while row < n {
-                        unsafe w[row] += ca * v[a + row] + cb * v[b + row] + cc * v[c2 + row] + cd * v[d + row]
-                        row += 1
-                    }
-                    column += 4
-                }
-                while column < columns {
-                    let a = column * n
-                    let ca = c[column]
-                    var row = 0
-                    while row < n {
-                        unsafe w[row] += ca * v[a + row]
-                        row += 1
-                    }
-                    column += 1
-                }
+    static func products(
+        _ a: [Scalar],
+        _ b: [Scalar],
+        _ c: [Scalar],
+        _ d: [Scalar],
+        _ q: [Scalar]
+    ) -> (Scalar, Scalar, Scalar, Scalar) {
+        let a = a.span
+        let b = b.span
+        let c = c.span
+        let d = d.span
+        let q = q.span
+        var (sa, sb, sc, sd) = (Scalar.nan, Scalar.nan, Scalar.nan, Scalar.nan)
+        if a.count == q.count && b.count == q.count && c.count == q.count && d.count == q.count {
+            (sa, sb, sc, sd) = (0, 0, 0, 0)
+            var row = 0
+            while row < q.count {
+                let x = unsafe q[unchecked: row]
+                unsafe sa += a[unchecked: row] * x
+                unsafe sb += b[unchecked: row] * x
+                unsafe sc += c[unchecked: row] * x
+                unsafe sd += d[unchecked: row] * x
+                row += 1
+            }
+        }
+        return (sa, sb, sc, sd)
+    }
+
+    @inlinable
+    static func add(_ w: inout [Scalar], _ sign: Scalar, _ columns: [[Scalar]], _ factors: [Scalar]) {
+        precondition(columns.count == factors.count, "a factor for each vector")
+        var last = 3
+        while last < columns.count {
+            add(
+                &w,
+                (sign * factors[last - 3], sign * factors[last - 2], sign * factors[last - 1], sign * factors[last]),
+                columns[last - 3],
+                columns[last - 2],
+                columns[last - 1],
+                columns[last]
+            )
+            last += 4
+        }
+        var column = last - 3
+        while column < columns.count {
+            add(&w, sign * factors[column], columns[column])
+            column += 1
+        }
+    }
+
+    @inlinable
+    static func add(
+        _ w: inout [Scalar],
+        _ factors: (Scalar, Scalar, Scalar, Scalar),
+        _ a: [Scalar],
+        _ b: [Scalar],
+        _ c: [Scalar],
+        _ d: [Scalar]
+    ) {
+        let a = a.span
+        let b = b.span
+        let c = c.span
+        let d = d.span
+        var w = w.mutableSpan
+        let (fa, fb, fc, fd) = factors
+        if a.count == w.count && b.count == w.count && c.count == w.count && d.count == w.count {
+            var row = 0
+            while row < w.count {
+                unsafe w[unchecked: row] += fa * a[unchecked: row] + fb * b[unchecked: row] + fc * c[unchecked: row] + fd * d[unchecked: row]
+                row += 1
+            }
+        }
+    }
+
+    @inlinable
+    static func add(_ w: inout [Scalar], _ factor: Scalar, _ x: [Scalar]) {
+        let x = x.span
+        var w = w.mutableSpan
+        if x.count == w.count {
+            var row = 0
+            while row < w.count {
+                unsafe w[unchecked: row] += factor * x[unchecked: row]
+                row += 1
             }
         }
     }

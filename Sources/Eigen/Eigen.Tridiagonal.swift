@@ -19,120 +19,92 @@ extension Eigen.Tridiagonal: Sendable where Scalar: Sendable {}
 extension Eigen.Tridiagonal {
     @inlinable
     public var values: [Scalar] {
-        Self.decomposed(diagonal: diagonal, subdiagonal: subdiagonal, rows: 0).values
+        Self.columns(diagonal: diagonal, subdiagonal: subdiagonal, vectors: false).map(\.value)
     }
 
     @inlinable
     public var pairs: [Eigen.Pair<Scalar>] {
-        let order = diagonal.count
-        let result = Self.decomposed(diagonal: diagonal, subdiagonal: subdiagonal, rows: order)
-        return (0..<order).map { index in
-            Eigen.Pair(value: result.values[index], vector: Array(result.vectors[(index * order)..<((index + 1) * order)]))
-        }
+        Self.columns(diagonal: diagonal, subdiagonal: subdiagonal, vectors: true)
+            .map { Eigen.Pair(value: $0.value, vector: $0.vector) }
     }
 
     @inlinable
-    internal static func decomposed(
-        diagonal: [Scalar],
-        subdiagonal: [Scalar],
-        rows: Int
-    ) -> (values: [Scalar], vectors: [Scalar]) {
-        let order = diagonal.count
-        if order == 0 { return ([], []) }
-        var d = diagonal
-        var e: [Scalar] = []
-        e.reserveCapacity(order)
-        e.append(contentsOf: subdiagonal)
-        e.append(0)
-        var z = [Scalar](repeating: 0, count: order * rows)
-        var row = 0
-        while row < rows {
-            z[(order - rows + row) * rows + row] = 1
-            row += 1
+    internal static func columns(diagonal: [Scalar], subdiagonal: [Scalar], vectors: Bool) -> [Column] {
+        var columns: [Column] = []
+        columns.reserveCapacity(diagonal.count)
+        for (index, value) in diagonal.enumerated() {
+            columns.append(
+                Column(
+                    value: value,
+                    coupling: index < subdiagonal.count ? subdiagonal[index] : 0,
+                    last: index + 1 == diagonal.count ? 1 : 0,
+                    vector: vectors ? diagonal.indices.map { $0 == index ? 1 : 0 } : []
+                )
+            )
         }
-        let epsilon = Scalar.ulpOfOne
-        var l = 0
-        while l < order {
-            var iterations = 0
-            while true {
-                var m = l
-                while m < order - 1 {
-                    let size = Swift.abs(d[m]) + Swift.abs(d[m + 1])
-                    if Swift.abs(e[m]) <= epsilon * size { break }
-                    m += 1
-                }
-                if m == l || iterations == 60 { break }
-                iterations += 1
-                var g = (d[l + 1] - d[l]) / (2 * e[l])
-                var r = Self.hypotenuse(g, 1)
-                g = d[m] - d[l] + e[l] / (g + (g >= 0 ? r : -r))
-                var s: Scalar = 1
-                var c: Scalar = 1
-                var p: Scalar = 0
-                var i = m - 1
-                var underflow = false
-                while i >= l {
-                    var f = s * e[i]
-                    let b = c * e[i]
-                    r = Self.hypotenuse(f, g)
-                    e[i + 1] = r
-                    if r == 0 {
-                        d[i + 1] -= p
-                        e[m] = 0
-                        underflow = true
-                        break
+        columns.withUnsafeMutableBufferPointer { columns in
+            var l = 0
+            while l < columns.count {
+                var iterations = 0
+                while true {
+                    var m = l
+                    while m + 1 < columns.count {
+                        let size = unsafe columns[m].value.magnitude + columns[m + 1].value.magnitude
+                        if unsafe columns[m].coupling.magnitude <= Scalar.ulpOfOne * size { break }
+                        m += 1
                     }
-                    s = f / r
-                    c = g / r
-                    g = d[i + 1] - p
-                    r = (d[i] - g) * s + 2 * c * b
-                    p = s * r
-                    d[i + 1] = g + p
-                    g = c * r - b
-                    var row = 0
-                    while row < rows {
-                        f = z[(i + 1) * rows + row]
-                        z[(i + 1) * rows + row] = s * z[i * rows + row] + c * f
-                        z[i * rows + row] = c * z[i * rows + row] - s * f
-                        row += 1
-                    }
-                    i -= 1
+                    if m == l || iterations == 60 { break }
+                    iterations += 1
+                    unsafe sweep(columns, from: l, through: m)
                 }
-                if underflow { continue }
-                d[l] -= p
-                e[l] = g
-                e[m] = 0
+                l += 1
             }
-            l += 1
         }
-        var index = 0
-        while index < order {
-            var least = index
-            var other = index + 1
-            while other < order {
-                if d[other] < d[least] { least = other }
-                other += 1
+        columns.sort { $0.value < $1.value }
+        return columns
+    }
+
+    @inlinable
+    internal static func sweep(_ columns: UnsafeMutableBufferPointer<Column>, from l: Int, through m: Int) {
+        let e = unsafe columns[l].coupling
+        let ratio = unsafe (columns[l + 1].value - columns[l].value) / (e + e)
+        let root = hypotenuse(ratio, 1)
+        var g = unsafe columns[m].value - columns[l].value + e / (ratio + (ratio >= 0 ? root : -root))
+        var s: Scalar = 1
+        var c: Scalar = 1
+        var p: Scalar = 0
+        var high = m
+        while high > l, high > 0, high < columns.count {
+            let f = unsafe s * columns[high - 1].coupling
+            let b = unsafe c * columns[high - 1].coupling
+            let length = hypotenuse(f, g)
+            unsafe columns[high].coupling = length
+            if length == 0 {
+                unsafe columns[high].value -= p
+                unsafe columns[m].coupling = 0
+                return
             }
-            if least != index {
-                d.swapAt(index, least)
-                var row = 0
-                while row < rows {
-                    z.swapAt(index * rows + row, least * rows + row)
-                    row += 1
-                }
-            }
-            index += 1
+            s = f / length
+            c = g / length
+            g = unsafe columns[high].value - p
+            let r = unsafe (columns[high - 1].value - g) * s + (c * b + c * b)
+            p = s * r
+            unsafe columns[high].value = g + p
+            g = c * r - b
+            unsafe Column.rotate(&columns[high - 1], &columns[high], cosine: c, sine: s)
+            high -= 1
         }
-        return (d, z)
+        unsafe columns[l].value -= p
+        unsafe columns[l].coupling = g
+        unsafe columns[m].coupling = 0
     }
 
     @inlinable
     internal static func hypotenuse(_ a: Scalar, _ b: Scalar) -> Scalar {
-        let x = Swift.abs(a)
-        let y = Swift.abs(b)
-        let large = Swift.max(x, y)
+        let large = Swift.max(a.magnitude, b.magnitude)
         if large == 0 { return 0 }
-        let ratio = Swift.min(x, y) / large
-        return large * (1 + ratio * ratio).squareRoot()
+        let ratio = Swift.min(a.magnitude, b.magnitude) / large
+        let one: Scalar = 1
+        return large * (one + ratio * ratio).squareRoot()
     }
 }

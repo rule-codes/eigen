@@ -3,35 +3,35 @@ import Sparse_Test_Support
 
 extension Eigen.Pencil {
     public static func string(points: Cardinal, ends: Ends = .fixed) throws(Eigen.Error) -> Self {
-        let fixed = ends == .fixed
-        let points = Int(bitPattern: points)
-        let h = fixed ? 1 / Scalar(points + 1) : 1 / Scalar(points - 1)
+        let one: Scalar = 1
+        let inner = Scalar(points.rawValue)
+        let h = one / (ends == .fixed ? inner + one : inner - one)
         var stiffness: [Sparse.Symmetric<Scalar>.Entry] = []
         var mass: [Sparse.Symmetric<Scalar>.Entry] = []
-        let elements = fixed ? points + 1 : points - 1
-        var element = 0
-        while element < elements {
-            let i = fixed ? element - 1 : element
-            let j = i + 1
-            if i >= 0 {
-                stiffness.append(.init(Ordinal(UInt(i)), Ordinal(UInt(i)), 1 / h))
-                mass.append(.init(Ordinal(UInt(i)), Ordinal(UInt(i)), 2 * h / 6))
+        var before: Ordinal? = nil
+        for point in 0..<points.rawValue {
+            let here = Ordinal(point)
+            if ends == .fixed || before != nil {
+                stiffness.append(.init(here, here, one / h))
+                mass.append(.init(here, here, h / 3))
             }
-            if j < points {
-                stiffness.append(.init(Ordinal(UInt(j)), Ordinal(UInt(j)), 1 / h))
-                mass.append(.init(Ordinal(UInt(j)), Ordinal(UInt(j)), 2 * h / 6))
+            if let before {
+                stiffness.append(.init(before, here, -one / h))
+                mass.append(.init(before, here, h / 6))
+                stiffness.append(.init(before, before, one / h))
+                mass.append(.init(before, before, h / 3))
             }
-            if i >= 0 && j < points {
-                stiffness.append(.init(Ordinal(UInt(i)), Ordinal(UInt(j)), -1 / h))
-                mass.append(.init(Ordinal(UInt(i)), Ordinal(UInt(j)), h / 6))
-            }
-            element += 1
+            before = here
+        }
+        if let before, ends == .fixed {
+            stiffness.append(.init(before, before, one / h))
+            mass.append(.init(before, before, h / 3))
         }
         let a: Sparse.Symmetric<Scalar>
         let b: Sparse.Symmetric<Scalar>
         do throws(Sparse.Error) {
-            a = try Sparse.Symmetric(order: Cardinal(UInt(points)), entries: stiffness)
-            b = try Sparse.Symmetric(order: Cardinal(UInt(points)), entries: mass)
+            a = try Sparse.Symmetric(order: points, entries: stiffness)
+            b = try Sparse.Symmetric(order: points, entries: mass)
         } catch {
             throw .order
         }
@@ -44,7 +44,7 @@ extension Eigen.Pencil {
         do throws(Sparse.Error) {
             let biharmonic = try Sparse.Symmetric<Scalar>.biharmonic(rows: rows, columns: columns)
             a = biharmonic.scaled(by: 1 / (h * h * h * h))
-            b = try .tridiagonal(order: Cardinal(UInt(biharmonic.order)), diagonal: 1, subdiagonal: 0)
+            b = try .tridiagonal(order: Cardinal(UInt(a.diagonal.count)), diagonal: 1, subdiagonal: 0)
         } catch {
             throw .order
         }
@@ -56,28 +56,25 @@ extension Eigen.Pencil {
         let normA = a.norm
         let normB = b.norm
         return pairs.reduce(0) { worst, pair in
-            let ax = a.applied(to: pair.vector)
-            let bx = b.applied(to: pair.vector)
             var residual: Scalar = 0
-            var length: Scalar = 0
-            ax.indices.forEach { row in
-                let r = ax[row] - pair.value * bx[row]
+            for (ax, bx) in zip(a.applied(to: pair.vector), b.applied(to: pair.vector)) {
+                let r = ax - pair.value * bx
                 residual += r * r
-                length += pair.vector[row] * pair.vector[row]
             }
-            return Swift.max(worst, residual.squareRoot() / ((normA + Swift.abs(pair.value) * normB) * length.squareRoot()))
+            let length = pair.vector.reduce(0) { $0 + $1 * $1 }
+            return Swift.max(worst, residual.squareRoot() / ((normA + pair.value.magnitude * normB) * length.squareRoot()))
         }
     }
 
     @inlinable
     public func orthogonality(of pairs: [Eigen.Pair<Scalar>]) -> Scalar {
-        let products = pairs.map { b.applied(to: $0.vector) }
         var worst: Scalar = 0
-        pairs.indices.forEach { i in
-            for j in i..<pairs.count {
-                var sum: Scalar = 0
-                products[j].indices.forEach { row in sum += pairs[i].vector[row] * products[j][row] }
-                worst = Swift.max(worst, Swift.abs(sum - (i == j ? 1 : 0)))
+        for (i, left) in pairs.enumerated() {
+            let product = b.applied(to: left.vector)
+            for (j, right) in pairs.enumerated() where j <= i {
+                let sum = zip(right.vector, product).reduce(0) { $0 + $1.0 * $1.1 }
+                let expected: Scalar = i == j ? 1 : 0
+                worst = Swift.max(worst, (sum - expected).magnitude)
             }
         }
         return worst
