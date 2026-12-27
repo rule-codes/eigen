@@ -55,23 +55,24 @@ extension Eigen.Pencil {
     public func residual(of pairs: [Eigen.Pair<Scalar>]) throws(Sparse.Error) -> Scalar {
         let normA = a.norm
         let normB = b.norm
-        return pairs.reduce(0) { worst, pair in
+        var worst: Scalar = 0
+        for pair in pairs {
             var residual: Scalar = 0
-            for (ax, bx) in zip(a.applied(to: pair.vector), b.applied(to: pair.vector)) {
+            for (ax, bx) in try zip(a.applied(to: pair.vector), b.applied(to: pair.vector)) {
                 let r = ax - pair.value * bx
                 residual += r * r
             }
             let length = pair.vector.reduce(0) { $0 + $1 * $1 }
-            return Swift.max(worst, residual.squareRoot() / ((normA + pair.value.magnitude * normB) * length.squareRoot()))
+            worst = Swift.max(worst, residual.squareRoot() / ((normA + pair.value.magnitude * normB) * length.squareRoot()))
         }
         return worst
     }
 
     @inlinable
-    public func orthogonality(of pairs: [Eigen.Pair<Scalar>]) -> Scalar {
+    public func orthogonality(of pairs: [Eigen.Pair<Scalar>]) throws(Sparse.Error) -> Scalar {
         var worst: Scalar = 0
         for (i, left) in pairs.enumerated() {
-            let product = b.applied(to: left.vector)
+            let product = try b.applied(to: left.vector)
             for (j, right) in pairs.enumerated() where j <= i {
                 let sum = zip(right.vector, product).reduce(0) { $0 + $1.0 * $1.1 }
                 let expected: Scalar = i == j ? 1 : 0

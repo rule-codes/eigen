@@ -84,17 +84,22 @@ extension Eigen.Lanczos {
             let size =
                 options.basis.map { Swift.max(Int(clamping: $0), 1) }
                 ?? Swift.max(2 * Swift.min(wanted, 140) + 20, 40) << Swift.min(stalled, 6)
-            let run = self.run(
-                shift: sigma,
-                factorization: factorization,
-                nearby: nearby.map(\.vector),
-                bound: bound,
-                wanted: wanted,
-                size: Swift.max(Swift.min(size, order - found.count), 1)
-            )
-            for pair in run.accepted {
-                accept(pair, separation: separation)
-                reach = Swift.max(reach, (pair.value - sigma).magnitude)
+            let run: Run
+            do throws(Sparse.Error) {
+                run = try self.run(
+                    shift: sigma,
+                    factorization: factorization,
+                    nearby: nearby.map(\.vector),
+                    bound: bound,
+                    wanted: wanted,
+                    size: Swift.max(Swift.min(size, order - found.count), 1)
+                )
+                for pair in run.accepted {
+                    try accept(pair, separation: separation)
+                    reach = Swift.max(reach, (pair.value - sigma).magnitude)
+                }
+            } catch {
+                throw .order
             }
             let unconverged = run.unconverged.min() ?? Scalar.infinity
             let above = found.map(\.value).filter { $0 >= bound }.sorted() + [unconverged]
@@ -138,7 +143,7 @@ extension Eigen.Lanczos {
     }
 
     @inlinable
-    mutating func accept(_ pair: Eigen.Pair<Scalar>, separation: Scalar) {
+    mutating func accept(_ pair: Eigen.Pair<Scalar>, separation: Scalar) throws(Sparse.Error) {
         let close = found.filter {
             ($0.value - pair.value).magnitude <= separation * Swift.max(pair.value.magnitude, $0.value.magnitude)
         }
@@ -148,18 +153,18 @@ extension Eigen.Lanczos {
         }
         let vectors = close.map(\.vector)
         var x = pair.vector
-        let bx = b.applied(to: x)
+        let bx = try b.applied(to: x)
         Self.add(&x, -1, vectors, Self.products(vectors, bx))
         let length = Self.dot(x, bx).squareRoot()
         guard length.rounded() == 1 else { return }
         Self.scale(&x, by: 1 / length)
-        if residual(pair.value, x) { found.append(Eigen.Pair(value: pair.value, vector: x)) }
+        if try residual(pair.value, x) { found.append(Eigen.Pair(value: pair.value, vector: x)) }
     }
 
     @inlinable
-    func residual(_ value: Scalar, _ x: [Scalar]) -> Bool {
+    func residual(_ value: Scalar, _ x: [Scalar]) throws(Sparse.Error) -> Bool {
         var sum: Scalar = 0
-        for (stiffness, mass) in zip(a.applied(to: x), b.applied(to: x)) {
+        for (stiffness, mass) in try zip(a.applied(to: x), b.applied(to: x)) {
             let r = stiffness - value * mass
             sum += r * r
         }
@@ -176,7 +181,7 @@ extension Eigen.Lanczos {
         bound: Scalar,
         wanted: Int,
         size: Int
-    ) -> Run {
+    ) throws(Sparse.Error) -> Run {
         let tolerance = options.tolerance
         stream += 1
         var w = Self.random(count: order, seed: options.seed, stream: stream)
@@ -189,8 +194,8 @@ extension Eigen.Lanczos {
         var alpha: Scalar = 0
         var beta: Scalar = 0
         while true {
-            b.apply(to: w, into: &q)
-            orthogonalize(&w, &q, against: known, basis)
+            try b.apply(to: w, into: &q)
+            try orthogonalize(&w, &q, against: known, basis)
             beta = Self.dot(w, q).squareRoot()
             if !(beta > Scalar.ulpOfOne * alpha.magnitude) {
                 beta = 0
@@ -208,7 +213,7 @@ extension Eigen.Lanczos {
             Self.scale(&w, by: 1 / beta)
             Self.scale(&q, by: 1 / beta)
             basis.append(w)
-            factorization.solve(q, into: &w)
+            try factorization.solve(q, into: &w)
             alpha = Self.dot(w, q)
             alphas.append(alpha)
             known = nearby
@@ -220,7 +225,7 @@ extension Eigen.Lanczos {
             let value = shift + 1 / ritz.value
             guard value >= bound, value.isFinite else { continue }
             let isNear = (beta * ritz.last).magnitude <= slack * tolerance * ritz.value.magnitude
-            if isNear, let pair = pair(value, basis, ritz.vector) {
+            if isNear, let pair = try pair(value, basis, ritz.vector) {
                 accepted.append(pair)
             } else {
                 unconverged.append(value)
@@ -230,21 +235,21 @@ extension Eigen.Lanczos {
     }
 
     @inlinable
-    func pair(_ value: Scalar, _ basis: [[Scalar]], _ factors: [Scalar]) -> Eigen.Pair<Scalar>? {
+    func pair(_ value: Scalar, _ basis: [[Scalar]], _ factors: [Scalar]) throws(Sparse.Error) -> Eigen.Pair<Scalar>? {
         var x = [Scalar](repeating: 0, count: order)
         Self.add(&x, 1, basis, factors)
-        return residual(value, x) ? Eigen.Pair(value: value, vector: x) : nil
+        return try residual(value, x) ? Eigen.Pair(value: value, vector: x) : nil
     }
 
     @inlinable
-    func orthogonalize(_ w: inout [Scalar], _ q: inout [Scalar], against known: [[Scalar]], _ basis: [[Scalar]]) {
+    func orthogonalize(_ w: inout [Scalar], _ q: inout [Scalar], against known: [[Scalar]], _ basis: [[Scalar]]) throws(Sparse.Error) {
         var round = 0
         while round < 2 {
             let overlaps = Self.products(known, q)
             let coefficients = Self.products(basis, q)
             Self.add(&w, -1, known, overlaps)
             Self.add(&w, -1, basis, coefficients)
-            b.apply(to: w, into: &q)
+            try b.apply(to: w, into: &q)
             round += 1
         }
     }
@@ -261,24 +266,6 @@ extension Eigen.Lanczos {
 }
 
 extension Eigen.Lanczos {
-    @inlinable
-    static func product(_ matrix: Sparse.Symmetric<Scalar>, _ x: [Scalar]) throws(Eigen.Error) -> [Scalar] {
-        do throws(Sparse.Error) {
-            return try matrix.applied(to: x)
-        } catch {
-            throw .order
-        }
-    }
-
-    @inlinable
-    static func multiply(_ matrix: Sparse.Symmetric<Scalar>, _ x: [Scalar], into y: inout [Scalar]) throws(Eigen.Error) {
-        do throws(Sparse.Error) {
-            try matrix.apply(to: x, into: &y)
-        } catch {
-            throw .order
-        }
-    }
-
     @inlinable
     static func dot(_ x: [Scalar], _ y: [Scalar]) -> Scalar {
         let x = x.span

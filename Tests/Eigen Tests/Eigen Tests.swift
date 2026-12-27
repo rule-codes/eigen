@@ -163,7 +163,7 @@ extension `Eigen Tests` {
             for seed in UInt64(0)..<8 {
                 let pairs = try pencil.lowest(Cardinal(UInt(diagonal.count)), options: .init(seed: seed))
                 #expect(`Eigen Tests`.isClose(pairs.map(\.value), diagonal.sorted(), 1e-12))
-                #expect(pencil.orthogonality(of: pairs) < 1e-12)
+                #expect(try pencil.orthogonality(of: pairs) < 1e-12)
             }
         }
 
@@ -232,15 +232,17 @@ extension `Eigen Tests` {
                 for tolerance in [0.5, 0.2, 0.1, 0.03, 1e-12] {
                     for basis: Cardinal in [1, 2, 3] {
                         for seed in UInt64(0)..<4 {
+                            let pairs: [Eigen.Pair<Double>]
                             do throws(Eigen.Error) {
-                                let pairs = try pencil.lowest(3, options: .init(tolerance: tolerance, basis: basis, seed: seed))
-                                solved += 1
-                                #expect(pairs.count == 3)
-                                #expect(pencil.residual(of: pairs) <= tolerance * 1.01)
+                                pairs = try pencil.lowest(3, options: .init(tolerance: tolerance, basis: basis, seed: seed))
                             } catch {
                                 refused += 1
                                 #expect(error == .incomplete)
+                                continue
                             }
+                            solved += 1
+                            #expect(pairs.count == 3)
+                            #expect(try pencil.residual(of: pairs) <= tolerance * 1.01)
                         }
                     }
                 }
@@ -404,7 +406,7 @@ extension `Eigen Tests` {
             for seed in UInt64(0)..<4 {
                 let pairs = try pencil.lowest(40, options: .init(basis: basis, seed: seed))
                 #expect(`Eigen Tests`.relative(pairs.map(\.value), expected) < 1e-9)
-                #expect(pencil.orthogonality(of: pairs) < 1e-9)
+                #expect(try pencil.orthogonality(of: pairs) < 1e-9)
             }
         }
 
@@ -413,7 +415,7 @@ extension `Eigen Tests` {
             let pencil = try Eigen.Pencil<Double>.plate(rows: 12, columns: 12, spacing: 1.0 / 13)
             let pairs = try pencil.lowest(144)
             #expect(`Eigen Tests`.relative(pairs.map(\.value), `Eigen Tests`.plate(rows: 12, columns: 12, spacing: 1.0 / 13)) < 1e-9)
-            #expect(pencil.orthogonality(of: pairs) < 1e-10)
+            #expect(try pencil.orthogonality(of: pairs) < 1e-10)
         }
 
         @Test
