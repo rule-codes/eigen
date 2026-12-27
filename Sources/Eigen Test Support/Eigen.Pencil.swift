@@ -52,12 +52,13 @@ extension Eigen.Pencil {
     }
 
     @inlinable
-    public func residual(of pairs: [Eigen.Pair<Scalar>]) -> Scalar {
+    public func residual(of pairs: [Eigen.Pair<Scalar>]) throws(Sparse.Error) -> Scalar {
         let normA = a.norm
         let normB = b.norm
-        return pairs.reduce(0) { worst, pair in
-            let ax = a.applied(to: pair.vector)
-            let bx = b.applied(to: pair.vector)
+        var worst: Scalar = 0
+        for pair in pairs {
+            let ax = try a.applied(to: pair.vector)
+            let bx = try b.applied(to: pair.vector)
             var residual: Scalar = 0
             var length: Scalar = 0
             ax.indices.forEach { row in
@@ -65,13 +66,14 @@ extension Eigen.Pencil {
                 residual += r * r
                 length += pair.vector[row] * pair.vector[row]
             }
-            return Swift.max(worst, residual.squareRoot() / ((normA + Swift.abs(pair.value) * normB) * length.squareRoot()))
+            worst = Swift.max(worst, residual.squareRoot() / ((normA + Swift.abs(pair.value) * normB) * length.squareRoot()))
         }
+        return worst
     }
 
     @inlinable
-    public func orthogonality(of pairs: [Eigen.Pair<Scalar>]) -> Scalar {
-        let products = pairs.map { b.applied(to: $0.vector) }
+    public func orthogonality(of pairs: [Eigen.Pair<Scalar>]) throws(Sparse.Error) -> Scalar {
+        let products = try pairs.map { pair throws(Sparse.Error) in try b.applied(to: pair.vector) }
         var worst: Scalar = 0
         pairs.indices.forEach { i in
             for j in i..<pairs.count {
