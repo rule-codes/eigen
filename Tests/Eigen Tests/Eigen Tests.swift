@@ -174,6 +174,22 @@ extension `Eigen Tests` {
         }
 
         @Test
+        func `A shift given as the lowest eigenvalue itself still finds it`() throws {
+            for step in 0..<20 {
+                let coupling = -1 - Double(step) / 977
+                let last = 3 + Double((7 + step) % 11) / 7
+                let first = 3 + Double(step % 11) / 7
+                let pencil = try Eigen.Pencil<Double>(
+                    .init(order: 2, entries: [.init(0, 0, first), .init(1, 1, last), .init(0, 1, coupling)]),
+                    .init(order: 2, entries: [.init(0, 0, 2), .init(1, 1, 2), .init(0, 1, 0.3)])
+                )
+                let lowest = try pencil.lowest(1)
+                let again = try pencil.lowest(1, options: .init(shift: lowest[0].value))
+                #expect(`Eigen Tests`.isClose(again.map(\.value), lowest.map(\.value), 1e-14))
+            }
+        }
+
+        @Test
         func `A shift that is no number, or too far above the lowest eigenvalue to reach it, is refused`() throws {
             #expect(throws: Eigen.Error.shift) { try `Eigen Tests`.pencil([1, 2]).lowest(1, options: .init(shift: .nan)) }
             #expect(throws: Eigen.Error.shift) {

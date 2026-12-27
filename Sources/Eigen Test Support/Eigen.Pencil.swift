@@ -4,12 +4,12 @@ import Sparse_Test_Support
 extension Eigen.Pencil {
     public static func string(points: Cardinal, ends: Ends = .fixed) throws(Eigen.Error) -> Self {
         let one: Scalar = 1
-        let inner = Scalar(points.rawValue)
+        let inner = Scalar(UInt(points))
         let h = one / (ends == .fixed ? inner + one : inner - one)
         var stiffness: [Sparse.Symmetric<Scalar>.Entry] = []
         var mass: [Sparse.Symmetric<Scalar>.Entry] = []
         var before: Ordinal? = nil
-        for point in 0..<points.rawValue {
+        for point in 0..<UInt(points) {
             let here = Ordinal(point)
             if ends == .fixed || before != nil {
                 stiffness.append(.init(here, here, one / h))

@@ -37,7 +37,7 @@ extension Eigen.Tridiagonal {
                 Column(
                     value: value,
                     coupling: index < subdiagonal.count ? subdiagonal[index] : 0,
-                    last: index + 1 == diagonal.count ? 1 : 0,
+                    last: index == diagonal.indices.last ? 1 : 0,
                     vector: vectors ? diagonal.indices.map { $0 == index ? 1 : 0 } : []
                 )
             )

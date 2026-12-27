@@ -79,7 +79,6 @@ extension Eigen.Lanczos {
         var check: (shift: Scalar, negative: Int)? = nil
         let separation = options.tolerance.squareRoot()
         while verified < count {
-            guard found.count < order else { throw .incomplete }
             let nearby = found.filter { ($0.value - sigma).magnitude <= reach }
             let wanted = Swift.max(Swift.max(count - found.count, missing), 1)
             let size =
@@ -91,16 +90,14 @@ extension Eigen.Lanczos {
                 nearby: nearby.map(\.vector),
                 bound: bound,
                 wanted: wanted,
-                size: Swift.min(size, order - found.count)
+                size: Swift.max(Swift.min(size, order - found.count), 1)
             )
-            for pair in run.accepted where accept(pair, separation: separation) {
+            for pair in run.accepted {
+                accept(pair, separation: separation)
                 reach = Swift.max(reach, (pair.value - sigma).magnitude)
             }
             let unconverged = run.unconverged.min() ?? Scalar.infinity
-            var above: [Scalar] = []
-            for pair in found where pair.value > bound { above.append(pair.value) }
-            above.sort()
-            above.append(unconverged)
+            let above = found.map(\.value).filter { $0 >= bound }.sorted() + [unconverged]
             var settled: (low: Scalar, high: Scalar)? = nil
             for (low, high) in zip(above, above.dropFirst()) where low < unconverged {
                 if !high.isFinite || high - low > separation * Swift.max(low.magnitude, high.magnitude) { settled = (low, high) }
@@ -117,7 +114,7 @@ extension Eigen.Lanczos {
             }
             guard let (shift, negative) = check else {
                 guard stalled != 24 else { throw .incomplete }
-                stalled += 1
+                stalled &+= 1
                 continue
             }
             let below = found.count { $0.value <= shift }
@@ -129,8 +126,8 @@ extension Eigen.Lanczos {
                 check = nil
             } else {
                 guard stalled != 24 else { throw .incomplete }
-                missing = negative > below ? negative - below : 0
-                stalled += 1
+                missing = Swift.max(negative &- below, 0)
+                stalled &+= 1
             }
             if stalled % 3 == 0 {
                 (sigma, factorization) = if let next { next } else { try factor(shift) }
@@ -141,25 +138,22 @@ extension Eigen.Lanczos {
     }
 
     @inlinable
-    mutating func accept(_ pair: Eigen.Pair<Scalar>, separation: Scalar) -> Bool {
+    mutating func accept(_ pair: Eigen.Pair<Scalar>, separation: Scalar) {
         let close = found.filter {
             ($0.value - pair.value).magnitude <= separation * Swift.max(pair.value.magnitude, $0.value.magnitude)
         }
         if close.isEmpty {
             found.append(pair)
-            return true
+            return
         }
         let vectors = close.map(\.vector)
         var x = pair.vector
-        var bx = b.applied(to: x)
+        let bx = b.applied(to: x)
         Self.add(&x, -1, vectors, Self.products(vectors, bx))
-        b.apply(to: x, into: &bx)
         let length = Self.dot(x, bx).squareRoot()
-        guard length > 1 / 2 else { return false }
+        guard length.rounded() == 1 else { return }
         Self.scale(&x, by: 1 / length)
-        guard residual(pair.value, x) else { return false }
-        found.append(Eigen.Pair(value: pair.value, vector: x))
-        return true
+        if residual(pair.value, x) { found.append(Eigen.Pair(value: pair.value, vector: x)) }
     }
 
     @inlinable
@@ -187,23 +181,16 @@ extension Eigen.Lanczos {
         stream += 1
         var w = Self.random(count: order, seed: options.seed, stream: stream)
         var q = w
-        b.apply(to: w, into: &q)
-        orthogonalize(&w, &q, against: found.map(\.vector), [])
-        var beta = Self.dot(w, q).squareRoot()
-        guard beta > 0 else { return Run(accepted: [], unconverged: []) }
+        var known = found.map(\.vector)
         var basis: [[Scalar]] = []
         basis.reserveCapacity(size)
         var alphas: [Scalar] = []
         var betas: [Scalar] = []
+        var alpha: Scalar = 0
+        var beta: Scalar = 0
         while true {
-            Self.scale(&w, by: 1 / beta)
-            Self.scale(&q, by: 1 / beta)
-            basis.append(w)
-            factorization.solve(q, into: &w)
-            let alpha = Self.dot(w, q)
-            alphas.append(alpha)
             b.apply(to: w, into: &q)
-            orthogonalize(&w, &q, against: nearby, basis)
+            orthogonalize(&w, &q, against: known, basis)
             beta = Self.dot(w, q).squareRoot()
             if !(beta > Scalar.ulpOfOne * alpha.magnitude) {
                 beta = 0
@@ -211,37 +198,42 @@ extension Eigen.Lanczos {
             }
             if basis.count >= size { break }
             if basis.count >= wanted && basis.count % 10 == 0 {
-                let estimate = Eigen.Tridiagonal.columns(diagonal: alphas, subdiagonal: betas, vectors: false)
+                let estimate = Eigen.Tridiagonal.columns(diagonal: alphas, subdiagonal: Array(betas.dropFirst()), vectors: false)
                 let converged = estimate.count { column in
-                    column.value != 0 && shift + 1 / column.value > bound
-                        && (beta * column.last).magnitude <= tolerance * column.value.magnitude
+                    (beta * column.last).magnitude <= tolerance * column.value.magnitude && shift + 1 / column.value >= bound
                 }
                 if converged >= wanted { break }
             }
             betas.append(beta)
+            Self.scale(&w, by: 1 / beta)
+            Self.scale(&q, by: 1 / beta)
+            basis.append(w)
+            factorization.solve(q, into: &w)
+            alpha = Self.dot(w, q)
+            alphas.append(alpha)
+            known = nearby
         }
         var accepted: [Eigen.Pair<Scalar>] = []
         var unconverged: [Scalar] = []
-        var bx = q
         let slack: Scalar = 10
-        for ritz in Eigen.Tridiagonal.columns(diagonal: alphas, subdiagonal: betas, vectors: true) {
+        for ritz in Eigen.Tridiagonal.columns(diagonal: alphas, subdiagonal: Array(betas.dropFirst()), vectors: true) {
             let value = shift + 1 / ritz.value
-            guard ritz.value != 0 && value > bound else { continue }
-            guard (beta * ritz.last).magnitude <= slack * tolerance * ritz.value.magnitude else {
-                unconverged.append(value)
-                continue
-            }
-            var x = [Scalar](repeating: 0, count: w.count)
-            Self.add(&x, 1, basis, ritz.vector)
-            b.apply(to: x, into: &bx)
-            Self.scale(&x, by: 1 / Self.dot(x, bx).squareRoot())
-            if residual(value, x) {
-                accepted.append(Eigen.Pair(value: value, vector: x))
+            guard value >= bound, value.isFinite else { continue }
+            let isNear = (beta * ritz.last).magnitude <= slack * tolerance * ritz.value.magnitude
+            if isNear, let pair = pair(value, basis, ritz.vector) {
+                accepted.append(pair)
             } else {
                 unconverged.append(value)
             }
         }
         return Run(accepted: accepted, unconverged: unconverged)
+    }
+
+    @inlinable
+    func pair(_ value: Scalar, _ basis: [[Scalar]], _ factors: [Scalar]) -> Eigen.Pair<Scalar>? {
+        var x = [Scalar](repeating: 0, count: order)
+        Self.add(&x, 1, basis, factors)
+        return residual(value, x) ? Eigen.Pair(value: value, vector: x) : nil
     }
 
     @inlinable

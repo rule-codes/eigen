@@ -1,0 +1,37 @@
+[
+  {
+    "place": "Sources/Eigen/Eigen.Lanczos.swift add precondition",
+    "digest": "06b5546e63dd8d48-ba8941f9809bc77e",
+    "claim": "safe",
+    "reason": "Every caller in this package hands on as many factors as columns. products(_:_:) puts one number in its result for each column: four for each step of its first loop and one for each step of its second. pair(_:_:_:) gets the basis of run and a vector of Tridiagonal.columns, which is as long as alphas, and run appends to basis and to alphas once each in the same pass, with no way out between them.",
+    "writer": 9995
+  },
+  {
+    "place": "Sources/Eigen/Eigen.Tridiagonal.Column.swift rotate precondition",
+    "digest": "8e7c0b63f943f7b4-6299d9924e5ad7e5",
+    "claim": "safe",
+    "reason": "Tridiagonal.columns makes every column with a vector of the same length, diagonal.count or 0 for all, and nothing makes a Column elsewhere. sweep and the sort only write numbers in the vectors and move the columns, and never make a vector longer or shorter.",
+    "writer": 9995
+  },
+  {
+    "place": "Sources/Eigen/Eigen.Tridiagonal.swift sweep index",
+    "digest": "a63d0c32c715b76e-9daa46e97129f494",
+    "claim": "safe",
+    "reason": "columns(diagonal:subdiagonal:vectors:) is the only caller. It starts m at l and raises m by one only while m + 1 is below columns.count, and it calls sweep only when m is not l. So l is below m, m is below columns.count, and l + 1 is at most m.",
+    "writer": 9995
+  },
+  {
+    "place": "Sources/Eigen/Eigen.Tridiagonal.swift sweep index",
+    "digest": "c0d45e3819db1ee9-9daa46e97129f494",
+    "claim": "safe",
+    "reason": "columns(diagonal:subdiagonal:vectors:) is the only caller. It starts m at l and raises m by one only while m + 1 is below columns.count, and it calls sweep only when m is not l. So l is below m, m is below columns.count, and l + 1 is at most m.",
+    "writer": 9995
+  },
+  {
+    "place": "Sources/Eigen/Eigen.Lanczos.swift Eigen.Lanczos.run comparison",
+    "digest": "9988dafd37c7c2d0",
+    "claim": "unnoticeable",
+    "reason": "This line only says after which steps the run looks whether it can stop early, so the change only moves the moment it stops: it costs speed. A run that stops at another step gives no wrong pair, for pair(_:_:_:) lets a pair through only when residual(_:_:) holds, and lowest(_:) returns only when the number of pairs below a shift is the number that the inertia at that shift gives.",
+    "writer": 9995
+  }
+]
