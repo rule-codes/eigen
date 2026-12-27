@@ -262,6 +262,24 @@ extension Eigen.Lanczos {
 
 extension Eigen.Lanczos {
     @inlinable
+    static func product(_ matrix: Sparse.Symmetric<Scalar>, _ x: [Scalar]) throws(Eigen.Error) -> [Scalar] {
+        do throws(Sparse.Error) {
+            return try matrix.applied(to: x)
+        } catch {
+            throw .order
+        }
+    }
+
+    @inlinable
+    static func multiply(_ matrix: Sparse.Symmetric<Scalar>, _ x: [Scalar], into y: inout [Scalar]) throws(Eigen.Error) {
+        do throws(Sparse.Error) {
+            try matrix.apply(to: x, into: &y)
+        } catch {
+            throw .order
+        }
+    }
+
+    @inlinable
     static func dot(_ x: [Scalar], _ y: [Scalar]) -> Scalar {
         let x = x.span
         let y = y.span

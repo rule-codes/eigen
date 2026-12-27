@@ -52,7 +52,7 @@ extension Eigen.Pencil {
     }
 
     @inlinable
-    public func residual(of pairs: [Eigen.Pair<Scalar>]) -> Scalar {
+    public func residual(of pairs: [Eigen.Pair<Scalar>]) throws(Sparse.Error) -> Scalar {
         let normA = a.norm
         let normB = b.norm
         return pairs.reduce(0) { worst, pair in
@@ -64,6 +64,7 @@ extension Eigen.Pencil {
             let length = pair.vector.reduce(0) { $0 + $1 * $1 }
             return Swift.max(worst, residual.squareRoot() / ((normA + pair.value.magnitude * normB) * length.squareRoot()))
         }
+        return worst
     }
 
     @inlinable

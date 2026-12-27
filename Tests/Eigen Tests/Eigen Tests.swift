@@ -343,8 +343,8 @@ extension `Eigen Tests` {
             let pencil = try Eigen.Pencil<Double>.string(points: 400)
             let pairs = try pencil.lowest(30)
             #expect(`Eigen Tests`.relative(pairs.map(\.value), Array(`Eigen Tests`.string(points: 400).prefix(30))) < 1e-10)
-            #expect(pencil.residual(of: pairs) < 1e-10)
-            #expect(pencil.orthogonality(of: pairs) < 1e-10)
+            #expect(try pencil.residual(of: pairs) < 1e-10)
+            #expect(try pencil.orthogonality(of: pairs) < 1e-10)
         }
 
         @Test
@@ -369,8 +369,8 @@ extension `Eigen Tests` {
             }
             #expect(Swift.abs(pairs[0].value) < 1e-8)
             #expect(`Eigen Tests`.relative(pairs.dropFirst().map(\.value), Array(expected.dropFirst())) < 1e-10)
-            #expect(pencil.residual(of: pairs) < 1e-10)
-            #expect(pencil.orthogonality(of: pairs) < 1e-10)
+            #expect(try pencil.residual(of: pairs) < 1e-10)
+            #expect(try pencil.orthogonality(of: pairs) < 1e-10)
         }
 
         @Test
@@ -378,8 +378,8 @@ extension `Eigen Tests` {
             let pencil = try Eigen.Pencil<Double>.string(points: 600)
             let pairs = try pencil.lowest(150, options: .init(basis: 50))
             #expect(`Eigen Tests`.relative(pairs.map(\.value), Array(`Eigen Tests`.string(points: 600).prefix(150))) < 1e-9)
-            #expect(pencil.residual(of: pairs) < 1e-10)
-            #expect(pencil.orthogonality(of: pairs) < 1e-9)
+            #expect(try pencil.residual(of: pairs) < 1e-10)
+            #expect(try pencil.orthogonality(of: pairs) < 1e-9)
         }
     }
 
@@ -393,8 +393,8 @@ extension `Eigen Tests` {
             let pairs = try pencil.lowest(60)
             let expected = Array(`Eigen Tests`.plate(rows: side, columns: side, spacing: h).prefix(60))
             #expect(`Eigen Tests`.relative(pairs.map(\.value), expected) < 1e-9)
-            #expect(pencil.residual(of: pairs) < 1e-10)
-            #expect(pencil.orthogonality(of: pairs) < 1e-10)
+            #expect(try pencil.residual(of: pairs) < 1e-10)
+            #expect(try pencil.orthogonality(of: pairs) < 1e-10)
         }
 
         @Test(arguments: [40, 60, 100] as [Cardinal])
@@ -443,8 +443,8 @@ extension `Eigen Tests` {
             let expected = `Eigen Tests`.dense(a.dense, b.dense)
             #expect(expected[0] < 0)
             #expect(zip(pairs.map(\.value), expected).allSatisfy { Swift.abs($0 - $1) < 1e-9 * Swift.max(1, Swift.abs($1)) })
-            #expect(pencil.residual(of: pairs) < 1e-10)
-            #expect(pencil.orthogonality(of: pairs) < 1e-9)
+            #expect(try pencil.residual(of: pairs) < 1e-10)
+            #expect(try pencil.orthogonality(of: pairs) < 1e-9)
         }
 
         @Test
@@ -470,9 +470,9 @@ extension `Eigen Tests` {
         func `Every pair meets the residual bound at the default tolerance`() throws {
             let tolerance = Eigen.Pencil<Double>.Options().tolerance
             let string = try Eigen.Pencil<Double>.string(points: 300)
-            #expect(string.residual(of: try string.lowest(20)) <= tolerance)
+            #expect(try string.residual(of: try string.lowest(20)) <= tolerance)
             let plate = try Eigen.Pencil<Double>.plate(rows: 20, columns: 20, spacing: 1.0 / 21)
-            #expect(plate.residual(of: try plate.lowest(20)) <= tolerance)
+            #expect(try plate.residual(of: try plate.lowest(20)) <= tolerance)
         }
 
         @Test
