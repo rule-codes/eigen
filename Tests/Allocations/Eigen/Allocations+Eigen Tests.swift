@@ -36,8 +36,8 @@
             let matrices = try Self.matrices()
             let pencil = try Eigen.Pencil(matrices.stiffness, matrices.mass)
             // CEILING: The Lanczos solver factors the shifted pencil and keeps its basis, its Ritz values and each
-            //   vector it returns; for two modes of this pencil of order three that is 116 allocations.
-            Self.record("Eigen.Pencil.lowest(_:options:)", expected: 116) {
+            //   vector it returns; for two modes of this pencil of order three that is 87 allocations.
+            Self.record("Eigen.Pencil.lowest(_:options:)", expected: 87) {
                 Benchmark.consume(Result { () throws(Eigen.Error) in try pencil.lowest(2) })
             }
         }
@@ -45,16 +45,16 @@
         @Test
         func `Eigen.Tridiagonal.values`() throws(Eigen.Error) {
             let tridiagonal = try Self.tridiagonal()
-            // CEILING: The iteration works on a copy of the diagonal, which it returns, and one of the subdiagonal.
+            // CEILING: The iteration works on one array of columns, and the result is another.
             Self.record("Eigen.Tridiagonal.values", expected: 2) { Benchmark.consume(tridiagonal.values) }
         }
 
         @Test
         func `Eigen.Tridiagonal.pairs`() throws(Eigen.Error) {
             let tridiagonal = try Self.tridiagonal()
-            // CEILING: The iteration works on the diagonal, the subdiagonal and the vectors; the result is one array
-            //   of pairs and one vector per pair, so 3 + 1 + 4 for this order of four.
-            Self.record("Eigen.Tridiagonal.pairs", expected: 8) { Benchmark.consume(tridiagonal.pairs) }
+            // CEILING: The iteration works on one array of columns, which hold the vectors it returns; the result is
+            //   one array of pairs, so 1 + 4 + 1 for this order of four.
+            Self.record("Eigen.Tridiagonal.pairs", expected: 6) { Benchmark.consume(tridiagonal.pairs) }
         }
     }
 #endif
