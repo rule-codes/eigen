@@ -137,7 +137,7 @@ extension `Eigen Tests` {
     static func pencil(_ diagonal: [Double], mass: [Double]? = nil) throws -> Eigen.Pencil<Double> {
         func matrix(_ values: [Double]) throws -> Sparse.Symmetric<Double> {
             try .init(
-                order: Cardinal(UInt(values.count)),
+                order: Cardinal(counting: values),
                 entries: values.enumerated().map { .init(Ordinal(UInt($0.offset)), Ordinal(UInt($0.offset)), $0.element) }
             )
         }
@@ -161,7 +161,7 @@ extension `Eigen Tests` {
         func `Every eigenvalue is found as often as it stands on the diagonal`(diagonal: [Double]) throws {
             let pencil = try `Eigen Tests`.pencil(diagonal)
             for seed in UInt64(0)..<8 {
-                let pairs = try pencil.lowest(Cardinal(UInt(diagonal.count)), options: .init(seed: seed))
+                let pairs = try pencil.lowest(Cardinal(counting: diagonal), options: .init(seed: seed))
                 #expect(`Eigen Tests`.isClose(pairs.map(\.value), diagonal.sorted(), 1e-12))
                 #expect(try pencil.orthogonality(of: pairs) < 1e-12)
             }
