@@ -19,7 +19,7 @@ extension Eigen.Tridiagonal: Sendable where Scalar: Sendable {}
 extension Eigen.Tridiagonal {
     @inlinable
     public var values: [Scalar] {
-        Self.columns(diagonal: diagonal, subdiagonal: subdiagonal, vectors: false).map(\.value)
+        Self.columns(diagonal: diagonal, subdiagonal: subdiagonal, vectors: false).map({ $0.value })
     }
 
     @inlinable

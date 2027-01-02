@@ -89,7 +89,7 @@ extension Eigen.Lanczos {
                 run = try self.run(
                     shift: sigma,
                     factorization: factorization,
-                    nearby: nearby.map(\.vector),
+                    nearby: nearby.map({ $0.vector }),
                     bound: bound,
                     wanted: wanted,
                     size: Swift.max(Swift.min(size, order - found.count), 1)
@@ -102,7 +102,7 @@ extension Eigen.Lanczos {
                 throw .order
             }
             let unconverged = run.unconverged.min() ?? Scalar.infinity
-            let above = found.map(\.value).filter { $0 >= bound }.sorted() + [unconverged]
+            let above = found.map({ $0.value }).filter { $0 >= bound }.sorted() + [unconverged]
             var settled: (low: Scalar, high: Scalar)? = nil
             for (low, high) in zip(above, above.dropFirst()) where low < unconverged {
                 if !high.isFinite || high - low > separation * Swift.max(low.magnitude, high.magnitude) { settled = (low, high) }
@@ -151,7 +151,7 @@ extension Eigen.Lanczos {
             found.append(pair)
             return
         }
-        let vectors = close.map(\.vector)
+        let vectors = close.map({ $0.vector })
         var x = pair.vector
         let bx = try b.applied(to: x)
         Self.add(&x, -1, vectors, Self.products(vectors, bx))
@@ -186,7 +186,7 @@ extension Eigen.Lanczos {
         stream += 1
         var w = Self.random(count: order, seed: options.seed, stream: stream)
         var q = w
-        var known = found.map(\.vector)
+        var known = found.map({ $0.vector })
         var basis: [[Scalar]] = []
         basis.reserveCapacity(size)
         var alphas: [Scalar] = []
